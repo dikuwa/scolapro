@@ -89,7 +89,15 @@ test("school admin issues a synthetic credential and staff must rotate before mo
     expect(expiryError).toBeNull();
     await staffPage.goto("/password-rotation");
     await expect(staffPage).toHaveURL(/password-rotation/);
-    await expect(staffPage.getByText(/expired/i).first()).toBeVisible();
+    const expiredReplacement = randomBytes(24).toString("base64url") + "Aa1!";
+    await staffPage.getByLabel("New password", { exact: true }).fill(expiredReplacement);
+    await staffPage.getByLabel("Confirm new password", { exact: true }).fill(expiredReplacement);
+    await staffPage.getByRole("button", { name: "Update password" }).click();
+    await expect(staffPage.getByRole("alert")).toContainText("This temporary password has expired");
+    const { data: expired, error: expiredError } = await service.from("user_profiles")
+      .select("must_change_password").eq("user_id", staff.userId).single();
+    expect(expiredError).toBeNull();
+    expect(expired?.must_change_password).toBe(true);
   } finally {
     await Promise.all([staffContext.close(), outsiderContext.close()]);
     const { error: resetError } = await service.auth.admin.updateUserById(staff.userId, { password: syntheticPassword() });
