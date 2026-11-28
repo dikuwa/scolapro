@@ -113,6 +113,7 @@ jobs:
             echo "SCOLAPRO_LOCAL_ADMIN_EMAIL=\"local-admin@scolapro.test\""
             echo "SCOLAPRO_LOCAL_ADMIN_PASSWORD=\"$SCOLAPRO_LOCAL_ADMIN_PASSWORD\""
             echo "SCOLAPRO_E2E_PASSWORD=\"$SCOLAPRO_E2E_PASSWORD\""
+            echo "SCOLAPRO_CREDENTIAL_AUDIT_SECRET=\"$(openssl rand -hex 32)\""
           } > .env.local
 
       - name: Fail-closed environment guard
