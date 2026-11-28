@@ -20,7 +20,8 @@ test("school admin issues a synthetic credential and staff must rotate before mo
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const staff = SYNTHETIC_ACCOUNTS.unassignedTeacher;
-  const baseURL = new URL(await (async () => { await signIn(page, "admin"); return page.url(); })()).origin;
+  await signIn(page, "admin");
+  const baseURL = new URL(page.url()).origin;
   const staffContext = await browser.newContext({ baseURL });
   const outsiderContext = await browser.newContext({ baseURL });
   const { data: original, error: originalError } = await service.from("user_profiles")
@@ -61,10 +62,10 @@ test("school admin issues a synthetic credential and staff must rotate before mo
     await staffPage.locator("#email").fill(staff.email);
     await staffPage.locator("#password").fill(temporary);
     await staffPage.getByRole("button", { name: "Sign in" }).click();
-    await expect(staffPage).toHaveURL(/\\/password-rotation/);
+    await expect(staffPage).toHaveURL(/password-rotation/);
     for (const route of ["/", "/staff", "/assessment", "/timetable"]) {
       await staffPage.goto(route);
-      await expect(staffPage).toHaveURL(/\\/password-rotation/);
+      await expect(staffPage).toHaveURL(/password-rotation/);
     }
 
     const replacement = randomBytes(24).toString("base64url") + "Aa1!";
@@ -73,7 +74,7 @@ test("school admin issues a synthetic credential and staff must rotate before mo
     await staffPage.getByRole("button", { name: "Update password" }).click();
     await expect(staffPage.getByRole("link", { name: "Continue to your workspace" })).toBeVisible();
     await staffPage.getByRole("link", { name: "Continue to your workspace" }).click();
-    await expect(staffPage).not.toHaveURL(/\\/password-rotation/);
+    await expect(staffPage).not.toHaveURL(/password-rotation/);
     const { data: cleared, error: clearedError } = await service.from("user_profiles")
       .select("must_change_password,password_rotation_expires_at").eq("user_id", staff.userId).single();
     expect(clearedError).toBeNull();
@@ -87,7 +88,7 @@ test("school admin issues a synthetic credential and staff must rotate before mo
     }).eq("user_id", staff.userId);
     expect(expiryError).toBeNull();
     await staffPage.goto("/password-rotation");
-    await expect(staffPage).toHaveURL(/\\/password-rotation/);
+    await expect(staffPage).toHaveURL(/password-rotation/);
     await expect(staffPage.getByText(/expired/i).first()).toBeVisible();
   } finally {
     await Promise.all([staffContext.close(), outsiderContext.close()]);
