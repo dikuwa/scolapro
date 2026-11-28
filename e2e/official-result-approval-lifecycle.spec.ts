@@ -34,7 +34,13 @@ const GUARDIAN_ACCOUNT = Object.freeze({
  * This spec seeds its own guardian so it never depends on QA-only fixtures.
  * The account is local-only and uses the shared synthetic password.
  */
-async function ensureGuardian(service: ReturnType<typeof createClient>) {
+function reportService(local: ReturnType<typeof localSupabaseStatus>) {
+  return createClient(local.API_URL, local.SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+async function ensureGuardian(service: ReturnType<typeof reportService>) {
   const existing = await service.auth.admin.getUserById(GUARDIAN_ACCOUNT.userId);
   const authResult = existing.data?.user
     ? await service.auth.admin.updateUserById(GUARDIAN_ACCOUNT.userId, {
@@ -105,9 +111,7 @@ test("assigned teacher mark, portfolio HOD verification and school-managed offic
   test.skip(environment.target !== "local", "Governed mark lifecycle changes require disposable local Supabase.");
 
   const local = localSupabaseStatus({ projectRoot: process.cwd() });
-  const service = createClient(local.API_URL, local.SERVICE_ROLE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const service = reportService(local);
   const dbUrl = new URL(local.DB_URL);
   expect(["127.0.0.1", "localhost", "::1"]).toContain(dbUrl.hostname);
   // Trusted fixture setup uses the disposable local database owner, not an
@@ -231,6 +235,10 @@ test("assigned teacher mark, portfolio HOD verification and school-managed offic
     expect(approvedDefinition?.decimal_places).toBeGreaterThanOrEqual(0);
     expect(Array.isArray(approvedDefinition?.bands)).toBe(true);
 
+    let publishedSnapshotId = "";
+    let publishedSnapshotData: unknown;
+    let publishedDocumentId = "";
+    let publishedHtml = "";
     // Publish the actual approved result, never a pre-frozen fixture.
     await ensureGuardian(service);
     const guardianContext = await browser.newContext({ baseURL });
@@ -270,7 +278,18 @@ test("assigned teacher mark, portfolio HOD verification and school-managed offic
       await expect(guardianPage.getByText("E2E Approval Science", { exact: true })).toBeVisible();
       const response = await guardianContext.request.get(path);
       expect(response.status()).toBe(200);
-      expect(await response.text()).toContain("E2E Approval Science");
+      publishedHtml = await response.text();
+      expect(publishedHtml).toContain("E2E Approval Science");
+      publishedDocumentId = documentId;
+      const { data: published, error: publishedError } = await service.from("report_card_snapshots")
+        .select("id,data_snapshot").eq("enrolment_id", DEMO.learnerTomasEnrolmentId)
+        .eq("term_number", 1).single();
+      expect(publishedError).toBeNull();
+      publishedSnapshotId = published!.id;
+      publishedSnapshotData = published!.data_snapshot;
+      expect(published!.data_snapshot.results).toEqual(expect.arrayContaining([
+        expect.objectContaining({ subject_name: "E2E Approval Science", result_status: "numeric" }),
+      ]));
       const outsiderPage = await outsiderContext.newPage();
       await signIn(outsiderPage, "outsider");
       expect([401,403,404]).toContain((await outsiderContext.request.get(path)).status());
@@ -426,6 +445,20 @@ test("assigned teacher mark, portfolio HOD verification and school-managed offic
     // The correction reused the exact original definition; both rows carry the
     // same fingerprint even though the scale was superseded in between.
     expect(oldResult?.grading_definition_fingerprint).toBe(replacementResult?.grading_definition_fingerprint);
+    // Reapproval must never mutate the already published snapshot or artifact.
+    const { data: frozen, error: frozenError } = await service.from("report_card_snapshots")
+      .select("data_snapshot").eq("id", publishedSnapshotId).single();
+    expect(frozenError).toBeNull();
+    expect(frozen?.data_snapshot).toEqual(publishedSnapshotData);
+    const historicalContext = await browser.newContext({ baseURL });
+    try {
+      await signInGuardian(await historicalContext.newPage());
+      const historical = await historicalContext.request.get(`/api/report-card-documents/${publishedDocumentId}`);
+      expect(historical.status()).toBe(200);
+      expect(await historical.text()).toBe(publishedHtml);
+    } finally {
+      await historicalContext.close();
+    }
     // A scale used by an approved result can never be returned to draft.
     const { error: draftReturnError } = await service.from("grading_scales")
       .update({ status: "draft" }).eq("id", ids.scale);
