@@ -288,7 +288,7 @@ test("assigned teacher mark, portfolio HOD verification and school-managed offic
       publishedSnapshotId = published!.id;
       publishedSnapshotData = published!.data_snapshot;
       expect(published!.data_snapshot.results).toEqual(expect.arrayContaining([
-        expect.objectContaining({ subject_name: "E2E Approval Science", result_status: "numeric" }),
+        expect.objectContaining({ subject_name: "E2E Approval Science", subject_offering_id: ids.offering, result_value: 82, symbol: "A" }),
       ]));
       const outsiderPage = await outsiderContext.newPage();
       await signIn(outsiderPage, "outsider");
