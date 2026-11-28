@@ -72,8 +72,14 @@ test("school admin issues a synthetic credential and staff must rotate before mo
     await staffPage.getByLabel("New password", { exact: true }).fill(replacement);
     await staffPage.getByLabel("Confirm new password", { exact: true }).fill(replacement);
     await staffPage.getByRole("button", { name: "Update password" }).click();
-    await expect(staffPage.getByRole("link", { name: "Continue to your workspace" })).toBeVisible();
-    await staffPage.getByRole("link", { name: "Continue to your workspace" }).click();
+    // Layout revalidation may redirect immediately after clearance; verify durable state.
+    await expect.poll(async () => {
+      const { data, error } = await service.from("user_profiles")
+        .select("must_change_password").eq("user_id", staff.userId).single();
+      if (error) throw new Error("Cannot inspect synthetic clearance");
+      return data?.must_change_password;
+    }).toBe(false);
+    await staffPage.goto("/");
     await expect(staffPage).not.toHaveURL(/password-rotation/);
     const { data: cleared, error: clearedError } = await service.from("user_profiles")
       .select("must_change_password,password_rotation_expires_at").eq("user_id", staff.userId).single();
