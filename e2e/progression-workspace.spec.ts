@@ -12,8 +12,7 @@ test.skip(target !== "local", "Progression lifecycle acceptance is restricted to
 const NEXT_YEAR = 2027;
 const RESULT_SUBJECT_ID = "e2e93000-0000-4000-8000-000000000001";
 const RESULT_OFFERING_ID = "e2e94000-0000-4000-8000-000000000001";
-const DESTINATION_GRADE_ID = "e2e91000-0000-4000-8000-000000000001";
-const DESTINATION_CLASS_ID = "e2e92000-0000-4000-8000-000000000001";
+
 
 function serviceClient() {
   const local = localSupabaseStatus({ projectRoot: process.cwd() });
@@ -22,43 +21,57 @@ function serviceClient() {
   });
 }
 
-async function ensureNextYear(service: ReturnType<typeof serviceClient>) {
-  const { error: yearError } = await service.from("academic_years").upsert({
-    school_id: DEMO.schoolId,
-    tenant_id: DEMO.tenantId,
-    year: NEXT_YEAR,
-    starts_on: `${NEXT_YEAR}-01-01`,
-    ends_on: `${NEXT_YEAR}-12-31`,
-    status: "setup",
-  }, { onConflict: "school_id,year" });
+async function ensureNextYear(service: ReturnType<typeof serviceClient>, page: import("@playwright/test").Page) {
+  await signIn(page, "admin");
+  await page.goto("/school/setup?year=2027");
+  await expect(page.getByRole("heading", { name: "Academic setup · 2027" })).toBeVisible();
+  const { data: year, error: yearError } = await service.from("academic_years")
+    .select("id").eq("school_id", DEMO.schoolId).eq("year", NEXT_YEAR).maybeSingle();
   expect(yearError).toBeNull();
-
-  const { error: gradeError } = await service.from("grades").upsert({
-    id: DESTINATION_GRADE_ID,
-    tenant_id: DEMO.tenantId,
-    school_id: DEMO.schoolId,
-    academic_year: NEXT_YEAR,
-    grade_code: "11",
-    display_name: "Grade 11",
-  }, { onConflict: "id" });
+  if (!year) {
+    await page.locator('[aria-controls="academic-year-editor"]').click();
+    const form = page.locator("#academic-year-editor");
+    await form.locator('[name="year"]').fill(String(NEXT_YEAR));
+    await form.locator("#startsOn-typed").fill("01/01/2027");
+    await form.locator("#endsOn-typed").fill("31/12/2027");
+    await form.locator("#endsOn-typed").press("Tab");
+    await form.getByRole("button", { name: "Save academic year" }).click();
+    await expect(form).toHaveCount(0);
+  }
+  await page.reload();
+  const gradePanel = page.getByRole("tabpanel", { name: "Grades" });
+  await gradePanel.getByRole("button", { name: "Add / update grade" }).click();
+  await gradePanel.getByLabel("Grade code").fill("G11");
+  await gradePanel.getByLabel("Display name").fill("Grade 11 E2E configured");
+  await gradePanel.getByRole("button", { name: "Save grade" }).click();
+  await expect(page.locator("#academic-grade-form")).toHaveCount(0);
+  const { data: grade, error: gradeError } = await service.from("grades")
+    .select("id,grade_code").eq("school_id", DEMO.schoolId).eq("academic_year", NEXT_YEAR)
+    .eq("grade_code", "G11").single();
   expect(gradeError).toBeNull();
-
-  const { error: classError } = await service.from("register_classes").upsert({
-    id: DESTINATION_CLASS_ID,
-    tenant_id: DEMO.tenantId,
-    school_id: DEMO.schoolId,
-    academic_year: NEXT_YEAR,
-    grade_id: DESTINATION_GRADE_ID,
-    class_code: "11A",
-    display_name: "Grade 11/A",
-  }, { onConflict: "id" });
+  if (!grade) throw new Error("Configured destination grade missing");
+  await page.getByRole("tab", { name: "Classes", exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "Classes" });
+  await panel.getByRole("button", { name: "Add register class" }).click();
+  const form = page.locator("#academic-class-form");
+  await form.getByRole("button", { name: "Grade", exact: true }).click();
+  await page.getByRole("option", { name: /Grade 11 E2E configured/ }).click();
+  await form.getByLabel("Class code").fill("11E2E");
+  await form.getByLabel("Display name").fill("Grade 11/E2E configured");
+  await form.getByRole("button", { name: "Save class" }).click();
+  await expect(form).toHaveCount(0);
+  const { data: klass, error: classError } = await service.from("register_classes")
+    .select("id").eq("school_id", DEMO.schoolId).eq("academic_year", NEXT_YEAR)
+    .eq("grade_id", grade.id).eq("class_code", "11E2E").single();
   expect(classError).toBeNull();
+  if (!klass) throw new Error("Configured destination class missing");
+  return { gradeId: grade.id, classId: klass.id, gradeCode: grade.grade_code };
 }
 
 test("school leadership completes generate, override, approve, lock and publish", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const service = serviceClient();
-  await ensureNextYear(service);
+  const configured = await ensureNextYear(service, page);
 
   const run = crypto.randomUUID().slice(0, 8);
   const learnerId = crypto.randomUUID();
@@ -189,7 +202,7 @@ test("school leadership completes generate, override, approve, lock and publish"
   await expect(outcomeList).toHaveCount(0);
   await row.getByRole("button", { name: /Destination grade/ }).click();
   const gradeList = page.getByRole("listbox");
-  await gradeList.getByRole("option", { name: "11", exact: true }).click();
+  await gradeList.getByRole("option", { name: configured.gradeCode, exact: true }).click();
   await expect(gradeList).toHaveCount(0);
   await row.getByLabel("Reason for override").fill("Synthetic approved promotion");
   const saveOverride = row.getByRole("button", { name: "Save override" });
@@ -203,7 +216,7 @@ test("school leadership completes generate, override, approve, lock and publish"
     const { data } = await service.from("year_end_progressions")
       .select("outcome,destination_grade_code").eq("enrolment_id", enrolmentId).single();
     return `${data?.outcome}:${data?.destination_grade_code}`;
-  }, { timeout: 20_000 }).toBe("promoted:11");
+  }, { timeout: 20_000 }).toBe(`promoted:${configured.gradeCode}`);
 
   // Approve and lock.
   await row.getByRole("button", { name: "Approve decision" }).click();
@@ -215,7 +228,7 @@ test("school leadership completes generate, override, approve, lock and publish"
   await row.getByRole("button", { name: /Destination class/ }).click();
   const classOptions = page.getByRole("listbox").getByRole("option");
   await expect(classOptions.first()).toBeVisible({ timeout: 20_000 });
-  await classOptions.filter({ hasText: "Grade 11/A" }).first().click();
+  await classOptions.filter({ hasText: "Grade 11/E2E configured" }).first().click();
   await row.getByRole("checkbox").check();
   await row.getByRole("button", { name: "Publish rollover" }).click();
   // Surface the governed outcome: poll the canonical receipt and, if it never
@@ -251,14 +264,14 @@ test("school leadership completes generate, override, approve, lock and publish"
     .eq("academic_year", NEXT_YEAR).maybeSingle();
   expect(destinationError).toBeNull();
   expect(destination?.status).toBe("current");
-  expect(destination?.grade_id).toBe(DESTINATION_GRADE_ID);
-  expect(destination?.register_class_id).toBe(DESTINATION_CLASS_ID);
+  expect(destination?.grade_id).toBe(configured.gradeId);
+  expect(destination?.register_class_id).toBe(configured.classId);
   const { data: progression, error: progressionError } = await service.from("year_end_progressions")
     .select("id,status,outcome,destination_grade_code,override_reason").eq("enrolment_id", enrolmentId).single();
   expect(progressionError).toBeNull();
   expect(progression?.status).toBe("locked");
   expect(progression?.outcome).toBe("promoted");
-  expect(progression?.destination_grade_code).toBe("11");
+  expect(progression?.destination_grade_code).toBe(configured.gradeCode);
   // The canonical override nulls the row-level reason whenever the outcome matches
   // the engine recommendation (a destination-grade-only change). The reason is
   // still recorded: assert it in the governed audit trail instead.
