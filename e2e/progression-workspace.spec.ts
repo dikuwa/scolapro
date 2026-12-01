@@ -65,7 +65,7 @@ async function ensureNextYear(service: ReturnType<typeof serviceClient>, page: i
   await expect(form).toHaveCount(0);
   const { data: klass, error: classError } = await service.from("register_classes")
     .select("id").eq("school_id", DEMO.schoolId).eq("academic_year", NEXT_YEAR)
-    .eq("grade_id", grade.id).eq("class_code", "11E2E").single();
+    .eq("grade_id", grade.id).ilike("class_code", "11E2E").single();
   expect(classError).toBeNull();
   if (!klass) throw new Error("Configured destination class missing");
   return { gradeId: grade.id, classId: klass.id, gradeCode: grade.grade_code };
