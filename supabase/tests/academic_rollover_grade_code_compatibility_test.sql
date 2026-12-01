@@ -1,6 +1,6 @@
 begin;
 
-select plan(19);
+select plan(22);
 
 insert into public.schools(id,tenant_id,name,emis_number,region,town) values
   ('fd100000-0000-4000-8000-000000000001','11111111-1111-4111-8111-111111111111','Rollover Compatibility A','FD-A','Erongo','Walvis Bay'),
@@ -60,6 +60,12 @@ select is((select count(*)::integer from public.year_end_progression_publication
 select is((select status from public.enrolments where id='fd600000-0000-4000-8000-000000000001'),'current','ambiguous publication leaves the source current');
 
 delete from public.grades where id='fd300000-0000-4000-8000-000000000003';
+insert into public.register_classes(id,tenant_id,school_id,grade_id,academic_year,class_code,display_name) values
+  ('fd400000-0000-4000-8000-000000000003','11111111-1111-4111-8111-111111111111','fd100000-0000-4000-8000-000000000001','fd300000-0000-4000-8000-000000000002',2027,'10B','Grade 10 B');
+select is((select next_grade_count from public.get_academic_rollover_readiness('fd100000-0000-4000-8000-000000000001',2026) where source_grade_id='fd300000-0000-4000-8000-000000000001'),1,'multiple classes do not multiply the matching grade count');
+select is((select next_register_class_count from public.get_academic_rollover_readiness('fd100000-0000-4000-8000-000000000001',2026) where source_grade_id='fd300000-0000-4000-8000-000000000001'),2,'both destination register classes are counted');
+select ok((select not (blockers @> '[{"code":"ambiguous_next_grade"}]'::jsonb) from public.get_academic_rollover_readiness('fd100000-0000-4000-8000-000000000001',2026) where source_grade_id='fd300000-0000-4000-8000-000000000001'),'one matching grade with two classes is not ambiguous');
+
 select lives_ok($$select public.publish_year_end_progression('fd700000-0000-4000-8000-000000000001','fd400000-0000-4000-8000-000000000001','2026-12-31')$$,'legacy numeric source publishes into the prefixed next-year grade');
 select is((select count(*)::integer from public.year_end_progression_publications where progression_id='fd700000-0000-4000-8000-000000000001'),1,'compatible publication records one receipt');
 select is((select destination_grade_id from public.year_end_progression_publications where progression_id='fd700000-0000-4000-8000-000000000001'),'fd300000-0000-4000-8000-000000000002'::uuid,'publication selects the prefixed destination identity');

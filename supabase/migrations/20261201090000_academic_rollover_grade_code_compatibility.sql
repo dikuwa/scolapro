@@ -24,7 +24,7 @@ begin
     select g.id, g.grade_code, g.display_name from public.grades g
     where g.school_id = p_school_id and g.academic_year = p_academic_year
   ), next_matches as (
-    select sg.id, count(ng.id)::integer grade_count, count(rc.id)::integer class_count
+    select sg.id, count(distinct ng.id)::integer grade_count, count(distinct rc.id)::integer class_count
     from source_grades sg
     left join public.grades ng on ng.school_id=p_school_id and ng.academic_year=v_next_year
       and app_private.grade_code_key(ng.grade_code)=app_private.grade_code_key(sg.grade_code)
