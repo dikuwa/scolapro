@@ -176,7 +176,6 @@ test("school leadership completes generate, override, approve, lock and publish"
     .update({ status: "active" }).eq("id", ruleSetId);
   expect(activateError).toBeNull();
 
-  await signIn(page, "admin");
   await page.goto(`/school/progression?grade=${DEMO.gradeTenId}`);
   await expect(page.getByRole("heading", { name: "Year-end progression" })).toBeVisible();
 
