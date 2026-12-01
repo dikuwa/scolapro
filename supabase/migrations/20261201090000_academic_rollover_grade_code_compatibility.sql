@@ -77,6 +77,7 @@ begin
   if v_publication_id is not null then return v_publication_id; end if;
   select * into v_source_enrolment from public.enrolments where id=v_progression.enrolment_id for update;
   if not found or v_source_enrolment.learner_id<>v_progression.learner_id or v_source_enrolment.school_id<>v_progression.school_id or v_source_enrolment.academic_year<>v_progression.academic_year then raise exception 'Progression source enrolment does not match the locked decision'; end if;
+  if v_source_enrolment.status<>'current' then raise exception 'Only a current source enrolment can be published into year-end rollover'; end if;
   select * into v_source_grade from public.grades where id=v_progression.source_grade_id;
   if not found or v_source_grade.school_id<>v_progression.school_id or v_source_grade.academic_year<>v_progression.academic_year then raise exception 'Progression source grade does not match the locked decision'; end if;
   v_effective_on:=coalesce(p_effective_on,make_date(v_progression.academic_year,12,31));
