@@ -47,7 +47,10 @@ async function ensureNextYear(service: ReturnType<typeof serviceClient>, page: i
   await expect(page.locator("#academic-grade-form")).toHaveCount(0);
   const { data: grade, error: gradeError } = await service.from("grades")
     .select("id,grade_code").eq("school_id", DEMO.schoolId).eq("academic_year", NEXT_YEAR)
-    .eq("grade_code", "G11").single();
+    // The legacy upsert RPC stores grade codes lowercase; setup/update paths
+    // display the canonical uppercase form. Match the persisted identity
+    // case-insensitively so this acceptance test verifies the actual workflow.
+    .ilike("grade_code", "G11").single();
   expect(gradeError).toBeNull();
   if (!grade) throw new Error("Configured destination grade missing");
   await page.getByRole("tab", { name: "Classes", exact: true }).click();

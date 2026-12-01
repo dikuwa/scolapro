@@ -15,14 +15,15 @@ test("rollover readiness is derived from canonical next-year structure and activ
   assert.match(migration, /missing_next_register_class/);
   assert.match(migration, /missing_active_promotion_rule_set/);
   assert.match(migration, /'source_grade_id',sg\.id/);
-  assert.match(migration, /grade_codes_match\(ng\.grade_code, sg\.grade_code\)/);
+  assert.match(publicationMigration, /grade_code_key\(ng\.grade_code\)=app_private\.grade_code_key\(sg\.grade_code\)/);
   assert.match(readiness, /rpc\("get_academic_rollover_readiness"/);
   assert.match(progressionUi, /gradeCodeKey\(choice\.gradeCode\) === gradeCodeKey\(effectiveDestinationGrade\)/);
 });
 
 test("numeric and prefixed grade codes share one rollover identity", () => {
-  assert.match(publicationMigration, /regexp_replace\(upper\(btrim\(coalesce\(p_left/);
-  assert.match(publicationMigration, /grade_codes_match\(grade_code, v_destination_grade_code\)/);
+  assert.match(publicationMigration, /regexp_replace\(upper\(btrim\(coalesce\(p_code/);
+  assert.match(publicationMigration, /grade_code_key\(grade_code\)=app_private\.grade_code_key\(v_destination_grade_code\)/);
+  assert.match(publicationMigration, /Destination grade code is ambiguous/);
 });
 
 test("promotion rule version changes are governed and audited", () => {

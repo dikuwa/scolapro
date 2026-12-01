@@ -46,7 +46,7 @@ begin
     from source_grades sg
     left join public.grades ng
       on ng.school_id = p_school_id and ng.academic_year = v_next_year
-     and app_private.grade_codes_match(ng.grade_code, sg.grade_code)
+     and upper(ng.grade_code) = upper(sg.grade_code)
     left join public.register_classes rc on rc.school_id = p_school_id
       and rc.academic_year = v_next_year and rc.grade_id = ng.id
     group by sg.id
