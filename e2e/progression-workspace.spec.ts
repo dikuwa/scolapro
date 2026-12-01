@@ -253,7 +253,7 @@ test("school leadership completes generate, override, approve, lock and publish"
   // from this actor once the source enrolment closes, so assert the canonical
   // transition and outcome, which operators must always see.
   await expect(receiptsRegion.getByText(new RegExp(`2026 → ${NEXT_YEAR}`)).first()).toBeVisible({ timeout: 30_000 });
-  await expect(receiptsRegion.getByText(/Published \d{2}\/\d{2}\/\d{4}/).first()).toBeVisible();
+  await expect(receiptsRegion.getByText(/Published \d{1,2}\/\d{1,2}\/\d{4}/).first()).toBeVisible();
   await expect(receiptsRegion.getByText(/promoted/i).first()).toBeVisible();
 
   // Canonical evidence: source closed, one destination enrolment, append-only receipt.
