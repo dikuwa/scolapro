@@ -56,6 +56,17 @@ create trigger year_end_progression_publication_immutability_guard
 before update or delete on public.year_end_progression_publications
 for each row execute function app_private.guard_year_end_progression_publication_immutability();
 
+create or replace function app_private.grade_codes_match(p_left text, p_right text)
+returns boolean
+language sql
+immutable
+as $$
+  select regexp_replace(upper(btrim(coalesce(p_left, ''))), '^G([0-9]+)$', '\\1')
+       = regexp_replace(upper(btrim(coalesce(p_right, ''))), '^G([0-9]+)$', '\\1');
+$$;
+
+revoke all on function app_private.grade_codes_match(text,text) from public, anon, authenticated;
+
 create or replace function public.publish_year_end_progression(
   p_progression_id uuid,
   p_destination_register_class_id uuid default null,
@@ -152,7 +163,7 @@ begin
     from public.grades
     where school_id = v_progression.school_id
       and academic_year = v_progression.academic_year + 1
-      and upper(grade_code) = upper(v_destination_grade_code);
+      and app_private.grade_codes_match(grade_code, v_destination_grade_code);
     if not found then raise exception 'Destination grade is not configured for the next academic year'; end if;
 
     if p_destination_register_class_id is not null then
