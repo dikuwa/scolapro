@@ -29,6 +29,11 @@ function outcomeLabel(value: string) {
   return value.replaceAll("_", " ");
 }
 
+function gradeCodeKey(value: string) {
+  const code = value.trim().toUpperCase();
+  return /^G\d+$/.test(code) ? code.slice(1) : code;
+}
+
 function StatusChip({ status }: { status: string | null }) {
   if (!status) return <span className="rounded-[var(--radius-xs)] bg-surface-muted px-2 py-1 text-[0.64rem] font-medium text-muted-foreground">Not started</span>;
   const tone = status === "locked" ? "bg-success-soft text-[color:var(--success)]" : status === "approved" ? "bg-brand-soft text-brand-strong" : "bg-surface-muted text-muted-foreground";
@@ -169,7 +174,7 @@ function LearnerRow({
 
   const destinationGradeCodes = [...new Set(destinationChoices.map((choice) => choice.gradeCode))];
   const effectiveDestinationGrade = learner.progression?.outcome === "not_promoted" ? learner.gradeCode : destinationGradeCode;
-  const classChoices = destinationChoices.filter((choice) => choice.gradeCode === effectiveDestinationGrade);
+  const classChoices = destinationChoices.filter((choice) => gradeCodeKey(choice.gradeCode) === gradeCodeKey(effectiveDestinationGrade));
   const canPublish = Boolean(learner.progression?.status === "locked" && !learner.publication && destinationClassId && effectiveOn && confirmed);
   const recommendation = learner.recommendation;
   const progression = learner.progression;

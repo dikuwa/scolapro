@@ -16,7 +16,8 @@ values
 insert into public.staff_school_assignments(
   tenant_id,school_id,staff_member_id,assignment_type,position_title,effective_from,created_by_user_id
 ) values(
-  '11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','fb410000-0000-4000-8000-000000000001','teacher','Register Teacher',current_date,'fb400000-0000-4000-8000-000000000001'
+  '11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','fb410000-0000-4000-8000-000000000001','teacher','Register Teacher',
+  (select ay.starts_on from public.academic_years ay join public.register_classes rc on rc.school_id=ay.school_id and rc.academic_year=ay.year where rc.id='40000000-0000-4000-8000-00000000001a'),'fb400000-0000-4000-8000-000000000001'
 );
 
 select set_config('request.jwt.claim.sub','fb400000-0000-4000-8000-000000000001',true);

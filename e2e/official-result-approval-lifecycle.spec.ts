@@ -21,15 +21,97 @@ const ids = {
   hodResponsibility: "e2fa0000-0000-4000-8000-000000000001",
 };
 
+const GUARDIAN_ACCOUNT = Object.freeze({
+  userId: "e2e00000-0000-4000-8000-0000000000d1",
+  email: "e2e-report-guardian@scolapro.test",
+  password: process.env.SCOLAPRO_E2E_PASSWORD ?? "",
+  guardianProfileId: "e2e10000-0000-4000-8000-0000000000d1",
+  learnerGuardianId: "e2e20000-0000-4000-8000-0000000000d1",
+  guardianLinkId: "e2e30000-0000-4000-8000-0000000000d1",
+});
+
+/**
+ * This spec seeds its own guardian so it never depends on QA-only fixtures.
+ * The account is local-only and uses the shared synthetic password.
+ */
+function reportService(local: ReturnType<typeof localSupabaseStatus>) {
+  return createClient(local.API_URL, local.SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+async function ensureGuardian(service: ReturnType<typeof reportService>) {
+  const existing = await service.auth.admin.getUserById(GUARDIAN_ACCOUNT.userId);
+  const authResult = existing.data?.user
+    ? await service.auth.admin.updateUserById(GUARDIAN_ACCOUNT.userId, {
+      email: GUARDIAN_ACCOUNT.email,
+      password: GUARDIAN_ACCOUNT.password,
+      email_confirm: true,
+    })
+    : await service.auth.admin.createUser({
+      id: GUARDIAN_ACCOUNT.userId,
+      email: GUARDIAN_ACCOUNT.email,
+      password: GUARDIAN_ACCOUNT.password,
+      email_confirm: true,
+    });
+  expect(authResult.error).toBeNull();
+
+  // `must_change_password: true` routes the signed-in account to the governed
+  // security-cleared workspace instead of the parent portal, so the profile must
+  // be cleared exactly as the shared seed does for its synthetic accounts.
+  const { error: profileError } = await service.from("user_profiles").upsert({
+    user_id: GUARDIAN_ACCOUNT.userId,
+    display_name: "E2E Report Guardian",
+    preferred_name: "E2E Report Guardian",
+    must_change_password: false,
+    password_rotation_expires_at: null,
+  }, { onConflict: "user_id" });
+  expect(profileError).toBeNull();
+
+  const { error: guardianProfileError } = await service.from("guardian_profiles").upsert({
+    id: GUARDIAN_ACCOUNT.guardianProfileId,
+    tenant_id: DEMO.tenantId,
+    first_names: "E2E",
+    surname: "Report Guardian",
+  }, { onConflict: "id" });
+  expect(guardianProfileError).toBeNull();
+
+  const { error: relationshipError } = await service.from("learner_guardians").upsert({
+    id: GUARDIAN_ACCOUNT.learnerGuardianId,
+    tenant_id: DEMO.tenantId,
+    learner_id: "50000000-0000-4000-8000-000000000002",
+    guardian_id: GUARDIAN_ACCOUNT.guardianProfileId,
+    priority: 1,
+    effective_from: "2020-01-01",
+  }, { onConflict: "id" });
+  expect(relationshipError).toBeNull();
+
+  const { error: linkError } = await service.from("guardian_user_links").upsert({
+    id: GUARDIAN_ACCOUNT.guardianLinkId,
+    tenant_id: DEMO.tenantId,
+    guardian_id: GUARDIAN_ACCOUNT.guardianProfileId,
+    user_id: GUARDIAN_ACCOUNT.userId,
+    linked_by_user_id: SYNTHETIC_ACCOUNTS.admin.userId,
+  }, { onConflict: "id" });
+  expect(linkError).toBeNull();
+}
+
+async function signInGuardian(page: import("@playwright/test").Page) {
+  await page.goto("/login", { waitUntil: "domcontentloaded" });
+  await page.locator("#email").fill(GUARDIAN_ACCOUNT.email);
+  await page.locator("#password").fill(GUARDIAN_ACCOUNT.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 30_000 });
+}
+
+
 test("assigned teacher mark, portfolio HOD verification and school-managed official approval", async ({ page, browser }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   const environment = resolveE2EEnvironment(mergedProjectEnv(process.cwd()));
   test.skip(environment.target !== "local", "Governed mark lifecycle changes require disposable local Supabase.");
 
   const local = localSupabaseStatus({ projectRoot: process.cwd() });
-  const service = createClient(local.API_URL, local.SERVICE_ROLE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const service = reportService(local);
   const dbUrl = new URL(local.DB_URL);
   expect(["127.0.0.1", "localhost", "::1"]).toContain(dbUrl.hostname);
   // Trusted fixture setup uses the disposable local database owner, not an
@@ -153,6 +235,69 @@ test("assigned teacher mark, portfolio HOD verification and school-managed offic
     expect(approvedDefinition?.decimal_places).toBeGreaterThanOrEqual(0);
     expect(Array.isArray(approvedDefinition?.bands)).toBe(true);
 
+    let publishedSnapshotId = "";
+    let publishedSnapshotData: unknown;
+    let publishedDocumentId = "";
+    let publishedHtml = "";
+    // Publish the actual approved result, never a pre-frozen fixture.
+    await ensureGuardian(service);
+    const guardianContext = await browser.newContext({ baseURL });
+    const outsiderContext = await browser.newContext({ baseURL });
+    try {
+      const guardianPage = await guardianContext.newPage();
+      await signInGuardian(guardianPage);
+      await guardianPage.goto("/parent");
+      await expect(guardianPage.getByText("E2E Approval Science", { exact: true })).toHaveCount(0);
+      await adminPage.goto(`/reports/report-cards?individual=${DEMO.learnerTomasEnrolmentId}&term=1`);
+      await adminPage.getByRole("button", { name: "Generate snapshot", exact: true }).click();
+      await expect(adminPage.getByRole("button", { name: "Certify", exact: true })).toBeVisible();
+      await adminPage.getByRole("button", { name: "Certify", exact: true }).click();
+      await expect(adminPage.getByRole("button", { name: "Publish", exact: true })).toBeVisible();
+      await adminPage.getByRole("button", { name: "Digital", exact: true }).click();
+      let documentId = "";
+      await expect.poll(async () => {
+        const { data: snapshot, error } = await service.from("report_card_snapshots")
+          .select("id,data_snapshot").eq("enrolment_id", DEMO.learnerTomasEnrolmentId)
+          .eq("term_number", 1).single();
+        if (error) throw error;
+        const { data: doc, error: docError } = await service.from("report_card_documents")
+          .select("id").eq("snapshot_id", snapshot.id).eq("document_format", "html")
+          .eq("status", "ready").maybeSingle();
+        if (docError) throw docError;
+        documentId = doc?.id ?? "";
+        return documentId;
+      }, { timeout: 90_000 }).not.toBe("");
+      await guardianPage.reload();
+      await expect(guardianPage.getByText("E2E Approval Science", { exact: true })).toHaveCount(0);
+      const path = `/api/report-card-documents/${documentId}`;
+      expect([401,403,404]).toContain((await guardianContext.request.get(path)).status());
+      await adminPage.reload();
+      await adminPage.getByRole("button", { name: "Publish", exact: true }).click();
+      await expect(adminPage.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+      await guardianPage.reload();
+      await expect(guardianPage.getByText("E2E Approval Science", { exact: true })).toBeVisible();
+      const response = await guardianContext.request.get(path);
+      expect(response.status()).toBe(200);
+      publishedHtml = await response.text();
+      expect(publishedHtml).toContain("E2E Approval Science");
+      publishedDocumentId = documentId;
+      const { data: published, error: publishedError } = await service.from("report_card_snapshots")
+        .select("id,data_snapshot").eq("enrolment_id", DEMO.learnerTomasEnrolmentId)
+        .eq("term_number", 1).single();
+      expect(publishedError).toBeNull();
+      publishedSnapshotId = published!.id;
+      publishedSnapshotData = published!.data_snapshot;
+      expect(published!.data_snapshot.results).toEqual(expect.arrayContaining([
+        expect.objectContaining({ subject_name: "E2E Approval Science", subject_offering_id: ids.offering, result_value: 82, symbol: "A" }),
+      ]));
+      const outsiderPage = await outsiderContext.newPage();
+      await signIn(outsiderPage, "outsider");
+      expect([401,403,404]).toContain((await outsiderContext.request.get(path)).status());
+    } finally {
+      await Promise.all([guardianContext.close(), outsiderContext.close()]);
+    }
+
+    await adminPage.goto(`/assessment/results?offering=${ids.offering}&scheme=${ids.scheme}&class=${DEMO.registerClass10B}&term=1`);
     // The UI must expose the governed correction path without silently
     // changing an official result. No correction authorization exists here.
     await adminPage.reload();
@@ -300,6 +445,20 @@ test("assigned teacher mark, portfolio HOD verification and school-managed offic
     // The correction reused the exact original definition; both rows carry the
     // same fingerprint even though the scale was superseded in between.
     expect(oldResult?.grading_definition_fingerprint).toBe(replacementResult?.grading_definition_fingerprint);
+    // Reapproval must never mutate the already published snapshot or artifact.
+    const { data: frozen, error: frozenError } = await service.from("report_card_snapshots")
+      .select("data_snapshot").eq("id", publishedSnapshotId).single();
+    expect(frozenError).toBeNull();
+    expect(frozen?.data_snapshot).toEqual(publishedSnapshotData);
+    const historicalContext = await browser.newContext({ baseURL });
+    try {
+      await signInGuardian(await historicalContext.newPage());
+      const historical = await historicalContext.request.get(`/api/report-card-documents/${publishedDocumentId}`);
+      expect(historical.status()).toBe(200);
+      expect(await historical.text()).toBe(publishedHtml);
+    } finally {
+      await historicalContext.close();
+    }
     // A scale used by an approved result can never be returned to draft.
     const { error: draftReturnError } = await service.from("grading_scales")
       .update({ status: "draft" }).eq("id", ids.scale);
