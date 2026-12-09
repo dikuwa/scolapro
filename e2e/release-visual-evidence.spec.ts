@@ -51,4 +51,30 @@ test.describe("release visual evidence (synthetic local school)", () => {
       await capture(page, testInfo, surface.name, [390]);
     }
   });
+
+  test("communications recovery panel has responsive theme evidence", async ({ page }, testInfo) => {
+    await signIn(page, "admin");
+    await page.goto("/school/settings");
+    const panel = page.getByRole("region", { name: "Communications delivery recovery" });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText("Delivery diagnostics are currently unavailable.")).toHaveCount(0);
+    await expect(panel.getByText(/latest 100 delivery records/)).toBeVisible();
+    await expect(panel.getByRole("button")).toHaveCount(0);
+    for (const width of [390, 768, 1440]) {
+      for (const theme of themes) {
+        await page.setViewportSize({ width, height: 950 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+        await page.evaluate((value) => {
+          document.documentElement.dataset.theme = value;
+          document.documentElement.classList.toggle("dark", value === "dark");
+        }, theme);
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
+        await expect(panel).toBeVisible();
+        await testInfo.attach(`communication-recovery-${width}-${theme}.png`, {
+          body: await panel.screenshot(),
+          contentType: "image/png",
+        });
+      }
+    }
+  });
 });
