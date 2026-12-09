@@ -70,7 +70,7 @@ select is((select delivery_status from public.communication_recipients where id=
 select is((select outcome from public.communication_delivery_attempts where delivery_job_id='fe630000-0000-4000-8000-000000000002'),'accepted','attempt retains acceptance semantics');
 select is(public.record_communication_delivery_receipt('mock_sms','provider-known-1','delivered','durable-recovery-event'),(select id from public.communication_delivery_receipts where provider_key='mock_sms' and provider_event_id='durable-recovery-event'),'replayed receipt remains idempotent');
 select is((select count(*)::integer from public.communication_delivery_receipts where delivery_job_id='fe630000-0000-4000-8000-000000000002'),1,'no duplicate receipt');
-select throws_ok($select public.record_communication_delivery_receipt('mock_sms','unknown-id','delivered','unmatched-event')$,null,'Matching submitted delivery job not found','unknown identifiers cannot guess a job');
+select throws_ok($$select public.record_communication_delivery_receipt('mock_sms','unknown-id','delivered','unmatched-event')$$,null,'Matching submitted delivery job not found','unknown identifiers cannot guess a job');
 select is((select status from public.communication_delivery_jobs where id='fe630000-0000-4000-8000-000000000001'),'uncertain','unmatched uncertain job remains quarantined');
 
 select * from finish();
