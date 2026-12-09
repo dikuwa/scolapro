@@ -1,6 +1,6 @@
 begin;
 
-select plan(38);
+select plan(45);
 
 select ok(to_regprocedure('public.mark_communication_delivery_uncertain(uuid,integer,text,text,text)') is not null,'uncertain submission evidence function exists');
 select ok(to_regprocedure('public.complete_communication_delivery_job(uuid,text,text,integer)') is not null,'attempt-fenced completion function exists');
@@ -92,6 +92,18 @@ select is(public.record_communication_delivery_receipt('mock_sms','provider-know
 select is((select count(*)::integer from public.communication_delivery_receipts where delivery_job_id='fe630000-0000-4000-8000-000000000002'),1,'no duplicate receipt');
 select throws_ok($$select public.record_communication_delivery_receipt('mock_sms','unknown-id','delivered','unmatched-event')$$,null,'Matching submitted delivery job not found','unknown identifiers cannot guess a job');
 select is((select status from public.communication_delivery_jobs where id='fe630000-0000-4000-8000-000000000001'),'uncertain','unmatched uncertain job remains quarantined');
+
+
+-- A late acceptance cannot conceal a sibling's terminal failure.
+insert into public.communication_recipients(id,tenant_id,school_id,message_id,destination,delivery_status)
+values ('fe620000-0000-4000-8000-000000000003','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','fe610000-0000-4000-8000-000000000001','+264810000003','failed');
+insert into public.communication_delivery_jobs(id,tenant_id,school_id,message_id,recipient_id,channel,provider_key,status,attempt_count)
+values ('fe630000-0000-4000-8000-000000000003','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','fe610000-0000-4000-8000-000000000001','fe620000-0000-4000-8000-000000000003','sms','mock_sms','dead',5);
+select ok(public.record_communication_delivery_acceptance('fe630000-0000-4000-8000-000000000001',1,'mock_sms','late-stale-id'),'recovered unknown attempt accepts late provider evidence');
+select is((select status from public.communication_messages where id='fe610000-0000-4000-8000-000000000001'),'partially_sent','late acceptance preserves dead sibling failure');
+select is((select delivery_status from public.communication_recipients where id='fe620000-0000-4000-8000-000000000003'),'failed','late acceptance does not change failed sibling');
+select ok(public.record_communication_delivery_acceptance('fe630000-0000-4000-8000-000000000002',1,'mock_sms','provider-known-1'),'acceptance replay after terminal receipt is idempotent');
+select is((select delivery_status from public.communication_recipients where id='fe620000-0000-4000-8000-000000000002'),'delivered','late replay preserves delivered status');
 
 select * from finish();
 rollback;

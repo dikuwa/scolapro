@@ -105,7 +105,12 @@ begin
     where message_id=v_job.message_id and status in ('pending','retry','processing','uncertain')
   ) then
     update public.communication_messages
-    set status=case when status in ('sent','partially_sent') then status else 'sent' end,
+    set status=case
+          when exists(select 1 from public.communication_delivery_jobs j where j.message_id=v_job.message_id and j.status='dead')
+            or exists(select 1 from public.communication_recipients r where r.message_id=v_job.message_id and r.delivery_status='failed')
+          then 'partially_sent'
+          else 'sent'
+        end,
         sent_at=coalesce(sent_at,now()),updated_at=now()
     where id=v_job.message_id;
   end if;
