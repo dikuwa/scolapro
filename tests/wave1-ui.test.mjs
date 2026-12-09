@@ -498,6 +498,7 @@ test('inspector contact server action proves authority through the governed RPC'
 });
 test('school settings renders the new public directory contact fields with public-facing copy', async () => {
   const load = loader({
+    '@/features/communications/delivery-diagnostics-panel': { DeliveryDiagnosticsPanel: ({ schoolId }) => React.createElement('div', { 'data-recovery-school': schoolId }, 'Communications delivery recovery') },
     'next/navigation': navigation,
     '@/components/shell/app-shell': { AppShell: ({ children }) => children },
     '@/lib/auth/get-user-context': { getUserContext: async () => ({ user: { id: 'u' }, memberships: [{ roleKey: 'deputy_principal', schoolId: 'school-a', schoolName: 'Alpha Directory School' }], currentSchoolMembership: { roleKey: 'deputy_principal', schoolId: 'school-a', schoolName: 'Alpha Directory School' } }) },
@@ -517,6 +518,7 @@ test('school settings renders the new public directory contact fields with publi
   assert.match(html, /principal\.public@alpha\.test/);
   // Existing canonical fields are not duplicated inside the directory panel.
   assert.match(html, /Report card &amp; document identity/);
+  assert.match(html, /data-recovery-school="school-a"/);
 });
 test('navigation exposes School Directory to every authenticated role without nesting under settings', () => {
   const source = fs.readFileSync(path.join(root, 'src/components/shell/navigation.tsx'), 'utf8');
@@ -671,4 +673,36 @@ test('assessment overview fails closed when governed counts cannot load', () => 
 
   assert.match(source, /throw new Error\("Unable to load the assessment workspace\."\)/);
   assert.match(source, /\.in\("status", \["submitted", "review", "returned"\]\)/);
+});
+
+
+test('delivery recovery panel renders scoped uncertain jobs without raw diagnostics', async () => {
+  const calls = [];
+  const load = loader({
+    '@/features/communications/server/diagnostics': {
+      getCommunicationDeliveryDiagnostics: async schoolId => {
+        calls.push(schoolId);
+        return [
+          { deliveryJobId: 'synthetic-recovery-job', channel: 'sms', status: 'uncertain', attemptCount: 2, lastAttemptAt: '2026-12-09T07:00:00Z', latestErrorCode: 'PRIVATE_ERROR', destination: 'PRIVATE_DESTINATION' },
+          { deliveryJobId: 'completed-job', channel: 'email', status: 'completed', attemptCount: 1 },
+        ];
+      },
+    },
+  });
+  const { DeliveryDiagnosticsPanel } = load('@/features/communications/delivery-diagnostics-panel');
+  const html = renderToStaticMarkup(await DeliveryDiagnosticsPanel({ schoolId: 'school-a' }));
+  assert.deepEqual(calls, ['school-a']);
+  assert.match(html, /Needs reconciliation/);
+  assert.match(html, /synthetic-recovery-job/);
+  assert.doesNotMatch(html, /PRIVATE_ERROR|PRIVATE_DESTINATION|completed-job|<button|<form/);
+});
+
+test('delivery recovery panel reports unavailable diagnostics without breaking school settings', async () => {
+  const load = loader({
+    '@/features/communications/server/diagnostics': { getCommunicationDeliveryDiagnostics: async () => { throw new Error('PRIVATE_ERROR'); } },
+  });
+  const { DeliveryDiagnosticsPanel } = load('@/features/communications/delivery-diagnostics-panel');
+  const html = renderToStaticMarkup(await DeliveryDiagnosticsPanel({ schoolId: 'school-a' }));
+  assert.match(html, /Delivery diagnostics are currently unavailable/);
+  assert.doesNotMatch(html, /PRIVATE_ERROR|No jobs requiring attention/);
 });
