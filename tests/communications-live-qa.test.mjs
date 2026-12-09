@@ -103,9 +103,22 @@ test("provider webhook diagnostics do not capture destinations, credentials or m
 test("uncertain provider submission cannot enter the automatic retry path", () => {
   const send = worker.indexOf("const accepted = await adapter.send(input)");
   const flag = worker.indexOf("submissionStarted = true");
-  const guard = worker.indexOf("if (submissionStarted)");
+  const guard = worker.indexOf("if (submissionStarted && !(error instanceof CommunicationPreSubmissionError))");
   const retry = worker.indexOf('supabase.rpc("fail_communication_delivery_job"');
   assert.ok(flag >= 0 && flag < send);
   assert.ok(send < guard && guard < retry);
   assert.match(worker.slice(guard, retry), /continue;/);
+});
+
+test("local preflight validation is distinguished from unknown provider acceptance", () => {
+  assert.match(adapters, /class CommunicationPreSubmissionError extends Error/);
+  assert.match(adapters, /throw new CommunicationPreSubmissionError\(\x60\$\{name\} is not configured/);
+  assert.match(worker, /submissionStarted && !\(error instanceof CommunicationPreSubmissionError\)/);
+  for (const name of ["resendEmailAdapter", "birdSmsAdapter", "birdWhatsAppAdapter"]) {
+    const start = adapters.indexOf("const " + name + ":");
+    const send = adapters.indexOf("const response = await fetch(", start);
+    const next = adapters.indexOf("\nconst ", send);
+    assert.ok(start >= 0 && send > start);
+    assert.doesNotMatch(adapters.slice(send, next === -1 ? undefined : next), /throw new CommunicationPreSubmissionError/);
+  }
 });

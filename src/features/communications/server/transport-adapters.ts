@@ -40,15 +40,23 @@ export interface CommunicationTransportAdapter {
   send(input: CommunicationTransportInput): Promise<CommunicationTransportAccepted>;
 }
 
+// Reserved for local validation before any external request.
+export class CommunicationPreSubmissionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CommunicationPreSubmissionError";
+  }
+}
+
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is not configured.`);
+  if (!value) throw new CommunicationPreSubmissionError(`${name} is not configured.`);
   return value;
 }
 
 function destinationRequired(input: CommunicationTransportInput): string {
   const destination = input.destination?.trim();
-  if (!destination) throw new Error(`Communication destination is required for ${input.channel}.`);
+  if (!destination) throw new CommunicationPreSubmissionError(`Communication destination is required for ${input.channel}.`);
   return destination;
 }
 
@@ -56,7 +64,7 @@ function birdApiBaseUrl(): string {
   const configured = requiredEnv("BIRD_API_BASE_URL");
   const url = new URL(configured);
   if (url.protocol !== "https:" || !url.hostname.endsWith(".platform.bird.com")) {
-    throw new Error("BIRD_API_BASE_URL must be an HTTPS Bird regional platform host.");
+    throw new CommunicationPreSubmissionError("BIRD_API_BASE_URL must be an HTTPS Bird regional platform host.");
   }
   return url.toString().replace(/\/$/, "");
 }
@@ -66,14 +74,14 @@ function birdSmsCategory(): "transactional" | "marketing" | "authentication" | "
   if (value === "transactional" || value === "marketing" || value === "authentication" || value === "service") {
     return value;
   }
-  throw new Error("BIRD_SMS_CATEGORY must be transactional, marketing, authentication, or service.");
+  throw new CommunicationPreSubmissionError("BIRD_SMS_CATEGORY must be transactional, marketing, authentication, or service.");
 }
 
 function declaredTemplateVariableKeys(value: unknown): string[] {
-  if (!Array.isArray(value)) throw new Error("Communication template variables are invalid.");
+  if (!Array.isArray(value)) throw new CommunicationPreSubmissionError("Communication template variables are invalid.");
   return value.map((item) => {
     if (!item || typeof item !== "object" || !("key" in item) || typeof item.key !== "string" || !item.key.trim()) {
-      throw new Error("Communication template contains an invalid variable declaration.");
+      throw new CommunicationPreSubmissionError("Communication template contains an invalid variable declaration.");
     }
     return item.key.trim();
   });
@@ -83,7 +91,7 @@ function birdTextParameter(value: unknown, key: string): { type: "text"; text: s
   if (typeof value === "string") return { type: "text", text: value };
   if (typeof value === "number" && Number.isFinite(value)) return { type: "text", text: String(value) };
   if (typeof value === "boolean") return { type: "text", text: value ? "true" : "false" };
-  throw new Error(`Bird WhatsApp template parameter ${key} must be text, number, or boolean.`);
+  throw new CommunicationPreSubmissionError(`Bird WhatsApp template parameter ${key} must be text, number, or boolean.`);
 }
 
 type BirdWhatsAppComponent = {
@@ -105,27 +113,27 @@ function birdWhatsAppComponents(template: CommunicationTemplateTransportContext)
     ];
   }
   if (!Array.isArray(configured) || configured.length === 0) {
-    throw new Error("Bird WhatsApp provider template components must be a non-empty array when configured.");
+    throw new CommunicationPreSubmissionError("Bird WhatsApp provider template components must be a non-empty array when configured.");
   }
 
   const usedKeys = new Set<string>();
   const components = configured.map((component): BirdWhatsAppComponent => {
-    if (!component || typeof component !== "object") throw new Error("Bird WhatsApp component config is invalid.");
+    if (!component || typeof component !== "object") throw new CommunicationPreSubmissionError("Bird WhatsApp component config is invalid.");
     const type = "type" in component ? component.type : null;
     if (type !== "header" && type !== "body" && type !== "button") {
-      throw new Error("Bird WhatsApp component type must be header, body, or button.");
+      throw new CommunicationPreSubmissionError("Bird WhatsApp component type must be header, body, or button.");
     }
     const parameterKeys = "parameter_keys" in component ? component.parameter_keys : null;
     if (!Array.isArray(parameterKeys) || parameterKeys.length === 0) {
-      throw new Error(`Bird WhatsApp ${type} component requires parameter_keys.`);
+      throw new CommunicationPreSubmissionError(`Bird WhatsApp ${type} component requires parameter_keys.`);
     }
 
     const parameters = parameterKeys.map((candidate) => {
       if (typeof candidate !== "string" || !candidate.trim()) {
-        throw new Error(`Bird WhatsApp ${type} component contains an invalid parameter key.`);
+        throw new CommunicationPreSubmissionError(`Bird WhatsApp ${type} component contains an invalid parameter key.`);
       }
       const key = candidate.trim();
-      if (!declaredKeys.includes(key)) throw new Error(`Bird WhatsApp component references undeclared parameter ${key}.`);
+      if (!declaredKeys.includes(key)) throw new CommunicationPreSubmissionError(`Bird WhatsApp component references undeclared parameter ${key}.`);
       usedKeys.add(key);
       return birdTextParameter(template.parameters[key], key);
     });
@@ -133,7 +141,7 @@ function birdWhatsAppComponents(template: CommunicationTemplateTransportContext)
   });
 
   for (const key of declaredKeys) {
-    if (!usedKeys.has(key)) throw new Error(`Bird WhatsApp provider component mapping omits declared parameter ${key}.`);
+    if (!usedKeys.has(key)) throw new CommunicationPreSubmissionError(`Bird WhatsApp provider component mapping omits declared parameter ${key}.`);
   }
   return components;
 }
@@ -142,7 +150,7 @@ const resendEmailAdapter: CommunicationTransportAdapter = {
   providerKey: "resend_email",
   async send(input) {
     if (input.channel !== "email") {
-      throw new Error(`Provider resend_email cannot send ${input.channel} communications.`);
+      throw new CommunicationPreSubmissionError(`Provider resend_email cannot send ${input.channel} communications.`);
     }
 
     const apiKey = requiredEnv("RESEND_API_KEY");
@@ -189,7 +197,7 @@ const resendEmailAdapter: CommunicationTransportAdapter = {
 const birdSmsAdapter: CommunicationTransportAdapter = {
   providerKey: "bird_sms",
   async send(input) {
-    if (input.channel !== "sms") throw new Error(`Provider bird_sms cannot send ${input.channel} communications.`);
+    if (input.channel !== "sms") throw new CommunicationPreSubmissionError(`Provider bird_sms cannot send ${input.channel} communications.`);
 
     const apiKey = requiredEnv("BIRD_API_KEY");
     const baseUrl = birdApiBaseUrl();
@@ -231,17 +239,17 @@ const birdWhatsAppAdapter: CommunicationTransportAdapter = {
   providerKey: "bird_whatsapp",
   async send(input) {
     if (input.channel !== "whatsapp") {
-      throw new Error(`Provider bird_whatsapp cannot send ${input.channel} communications.`);
+      throw new CommunicationPreSubmissionError(`Provider bird_whatsapp cannot send ${input.channel} communications.`);
     }
-    if (!input.template) throw new Error("Bird WhatsApp requires a governed approved template binding.");
+    if (!input.template) throw new CommunicationPreSubmissionError("Bird WhatsApp requires a governed approved template binding.");
 
     const apiKey = requiredEnv("BIRD_API_KEY");
     const baseUrl = birdApiBaseUrl();
     const destination = destinationRequired(input);
     const templateName = input.template.providerTemplateKey.trim();
-    if (!templateName) throw new Error("Bird WhatsApp provider template name is required.");
+    if (!templateName) throw new CommunicationPreSubmissionError("Bird WhatsApp provider template name is required.");
     if (!/^[a-z0-9_]+$/.test(templateName)) {
-      throw new Error("Bird WhatsApp provider template name must contain lowercase letters, digits, and underscores only.");
+      throw new CommunicationPreSubmissionError("Bird WhatsApp provider template name must contain lowercase letters, digits, and underscores only.");
     }
 
     const language = input.template.providerLanguage?.trim() || input.template.language.trim() || undefined;
@@ -279,7 +287,7 @@ const birdWhatsAppAdapter: CommunicationTransportAdapter = {
 const inAppAdapter: CommunicationTransportAdapter = {
   providerKey: "in_app",
   async send(input) {
-    if (input.channel !== "app") throw new Error(`Provider in_app cannot send ${input.channel} communications.`);
+    if (input.channel !== "app") throw new CommunicationPreSubmissionError(`Provider in_app cannot send ${input.channel} communications.`);
     return { providerKey: "in_app", providerMessageId: `in-app:${input.jobId}` };
   },
 };
@@ -288,7 +296,7 @@ const mockAdapter: CommunicationTransportAdapter = {
   providerKey: "mock",
   async send(input) {
     if (process.env.COMMUNICATION_MOCK_TRANSPORT_ENABLED !== "true") {
-      throw new Error("Mock communication transport is disabled.");
+      throw new CommunicationPreSubmissionError("Mock communication transport is disabled.");
     }
     return { providerKey: "mock", providerMessageId: `mock:${input.jobId}:${input.attemptCount}` };
   },
@@ -301,11 +309,11 @@ export function resolveCommunicationTransportAdapter(
   if (channel === "app") return inAppAdapter;
 
   const normalized = providerKey?.trim() || null;
-  if (!normalized) throw new Error(`No active provider route is configured for ${channel}.`);
+  if (!normalized) throw new CommunicationPreSubmissionError(`No active provider route is configured for ${channel}.`);
   if (normalized === resendEmailAdapter.providerKey) return resendEmailAdapter;
   if (normalized === birdSmsAdapter.providerKey) return birdSmsAdapter;
   if (normalized === birdWhatsAppAdapter.providerKey) return birdWhatsAppAdapter;
   if (normalized === mockAdapter.providerKey) return mockAdapter;
 
-  throw new Error(`No communication transport adapter is registered for provider ${normalized}.`);
+  throw new CommunicationPreSubmissionError(`No communication transport adapter is registered for provider ${normalized}.`);
 }

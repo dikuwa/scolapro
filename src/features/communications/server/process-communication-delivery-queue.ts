@@ -8,6 +8,7 @@ import { renderCorrespondencePdf } from "@/features/correspondence/server/render
 import type { OfficialDocumentHeaderModel } from "@/features/documents/server/official-document-header";
 import {
   resolveCommunicationTransportAdapter,
+  CommunicationPreSubmissionError,
   type CommunicationChannel,
   type CommunicationTemplateTransportContext,
   type CommunicationTransportInput,
@@ -236,7 +237,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
       // Once submission has started, a timeout or failed persistence can mean
       // the provider already accepted the message. Do not automatically resend.
       // The processing job remains visible for governed reconciliation.
-      if (submissionStarted) {
+      if (submissionStarted && !(error instanceof CommunicationPreSubmissionError)) {
         console.error("communication submission requires reconciliation", job.id, { channel: job.channel, providerKey: job.provider_key ?? "unconfigured" });
         continue;
       }
