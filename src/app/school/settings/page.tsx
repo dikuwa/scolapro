@@ -1,3 +1,4 @@
+import { DeliveryDiagnosticsPanel } from "@/features/communications/delivery-diagnostics-panel";
 import { Building2, FileText, MapPin } from "lucide-react";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/shell/app-shell";
@@ -65,6 +66,7 @@ export default async function SchoolSettingsPage() {
         <div className="mt-6"><DirectoryContactSettingsPanel schoolId={membership.schoolId} cellphone={directoryContact.cellphone} principalPublicEmail={directoryContact.principalPublicEmail} /></div>
         <SchoolStatutoryEmisProfilePanel schoolId={membership.schoolId} data={statutoryEmisProfile} />
         <ReportCardSettingsPanel schoolId={membership.schoolId} schoolName={membership.schoolName} settings={reportCardSettings} />
+        <DeliveryDiagnosticsPanel schoolId={membership.schoolId} />
       </section>
     </AppShell>
   );
