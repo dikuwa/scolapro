@@ -187,6 +187,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
   let failed = 0;
 
   for (const job of jobs) {
+    let submissionStarted = false;
     try {
       const [{ data: message, error: messageError }, { data: recipient, error: recipientError }] = await Promise.all([
         supabase
@@ -220,6 +221,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
         template,
         attachments,
       };
+      submissionStarted = true;
       const accepted = await adapter.send(input);
 
       const { error: completeError } = await supabase.rpc("complete_communication_delivery_job", {
@@ -231,6 +233,13 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
       completed += 1;
     } catch (error) {
       failed += 1;
+      // Once submission has started, a timeout or failed persistence can mean
+      // the provider already accepted the message. Do not automatically resend.
+      // The processing job remains visible for governed reconciliation.
+      if (submissionStarted) {
+        console.error("communication submission requires reconciliation", job.id, { channel: job.channel, providerKey: job.provider_key ?? "unconfigured" });
+        continue;
+      }
       const message = error instanceof Error ? error.message : "Unknown communication transport error";
       console.error("communication delivery job failed", job.id, { channel: job.channel, providerKey: job.provider_key ?? "unconfigured" });
 

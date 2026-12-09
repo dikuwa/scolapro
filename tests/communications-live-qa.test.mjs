@@ -99,3 +99,13 @@ test("provider webhook diagnostics do not capture destinations, credentials or m
   assert.match(receiptRoute, /secretKeyPattern/);
   assert.match(receiptRoute, /providerMetadata exceeds 16 KB/);
 });
+
+test("uncertain provider submission cannot enter the automatic retry path", () => {
+  const send = worker.indexOf("const accepted = await adapter.send(input)");
+  const flag = worker.indexOf("submissionStarted = true");
+  const guard = worker.indexOf("if (submissionStarted)");
+  const retry = worker.indexOf('supabase.rpc("fail_communication_delivery_job"');
+  assert.ok(flag >= 0 && flag < send);
+  assert.ok(send < guard && guard < retry);
+  assert.match(worker.slice(guard, retry), /continue;/);
+});
