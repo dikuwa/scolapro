@@ -11,6 +11,9 @@ select ok(has_function_privilege('service_role','public.mark_communication_deliv
 insert into auth.users(id,email,aud,role,created_at,updated_at)
 values ('fe600000-0000-4000-8000-000000000001','durable-recovery-author@example.test','authenticated','authenticated',now(),now());
 
+insert into public.school_memberships(tenant_id,school_id,user_id,role_key,active_from)
+values('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','fe600000-0000-4000-8000-000000000001','teacher',current_date);
+
 insert into public.communication_messages(
   id,tenant_id,school_id,channel,subject,body,audience_type,status,sensitive,created_by_user_id
 ) values
