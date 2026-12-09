@@ -22,6 +22,7 @@ const birdWhatsAppWebhook = source("src/features/communications/server/bird-what
 const resendWebhook = source("src/features/communications/server/resend-email-webhook.ts");
 const currentSchoolBoundary = source("supabase/migrations/20260912103100_communication_current_school_boundary.sql");
 const hardening = source("supabase/migrations/20260919083000_communications_current_scope_privacy_hardening.sql");
+const durableRecovery = source("supabase/migrations/20261209110000_durable_communication_recovery.sql");
 
 test("delivery worker remains feature-gated and provider-neutral", () => {
   assert.match(worker, /COMMUNICATIONS_ENABLED/);
@@ -101,7 +102,7 @@ test("provider webhook diagnostics do not capture destinations, credentials or m
 });
 
 test("uncertain provider submission cannot enter the automatic retry path", () => {
-  const send = worker.indexOf("const accepted = await adapter.send(input)");
+  const send = worker.indexOf("accepted = await adapter.send(input)");
   const flag = worker.indexOf("submissionStarted = true");
   const guard = worker.indexOf("if (submissionStarted && !(error instanceof CommunicationPreSubmissionError))");
   const retry = worker.indexOf('supabase.rpc("fail_communication_delivery_job"');
@@ -121,4 +122,15 @@ test("local preflight validation is distinguished from unknown provider acceptan
     assert.ok(start >= 0 && send > start);
     assert.doesNotMatch(adapters.slice(send, next === -1 ? undefined : next), /throw new CommunicationPreSubmissionError/);
   }
+});
+
+test("durable recovery fences attempts and keeps unknown submissions visible", () => {
+  assert.match(durableRecovery, /status in \('pending','processing','retry','completed','dead','uncertain','cancelled'\)/);
+  assert.match(durableRecovery, /outcome in \('processing','accepted','delivered','retry','uncertain','failed'\)/);
+  assert.match(durableRecovery, /p_attempt_number integer/);
+  assert.match(durableRecovery, /Communication delivery attempt fence mismatch/);
+  assert.match(durableRecovery, /status='uncertain'/);
+  assert.match(durableRecovery, /provider_message_id=coalesce\(v_provider_message_id,provider_message_id\)/);
+  assert.match(durableRecovery, /never automatically retries an unknown provider submission/);
+  assert.doesNotMatch(durableRecovery, /status=case when .*retry.*recover_stale_communication_delivery_jobs/);
 });

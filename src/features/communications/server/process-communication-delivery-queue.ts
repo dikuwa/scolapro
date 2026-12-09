@@ -11,6 +11,7 @@ import {
   CommunicationPreSubmissionError,
   type CommunicationChannel,
   type CommunicationTemplateTransportContext,
+  type CommunicationTransportAccepted,
   type CommunicationTransportInput,
 } from "@/features/communications/server/transport-adapters";
 
@@ -189,6 +190,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
 
   for (const job of jobs) {
     let submissionStarted = false;
+    let accepted: CommunicationTransportAccepted | null = null;
     try {
       const [{ data: message, error: messageError }, { data: recipient, error: recipientError }] = await Promise.all([
         supabase
@@ -223,12 +225,13 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
         attachments,
       };
       submissionStarted = true;
-      const accepted = await adapter.send(input);
+      accepted = await adapter.send(input);
 
       const { error: completeError } = await supabase.rpc("complete_communication_delivery_job", {
         p_job_id: job.id,
         p_provider_key: accepted.providerKey,
         p_provider_message_id: accepted.providerMessageId,
+        p_attempt_number: job.attempt_count,
       });
       if (completeError) throw new Error(`Unable to complete communication delivery job: ${completeError.message}`);
       completed += 1;
@@ -238,6 +241,14 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
       // the provider already accepted the message. Do not automatically resend.
       // The processing job remains visible for governed reconciliation.
       if (submissionStarted && !(error instanceof CommunicationPreSubmissionError)) {
+        const uncertainty = await supabase.rpc("mark_communication_delivery_uncertain", {
+          p_job_id: job.id,
+          p_attempt_number: job.attempt_count,
+          p_provider_key: accepted?.providerKey ?? job.provider_key,
+          p_provider_message_id: accepted?.providerMessageId ?? null,
+          p_error: error instanceof Error ? error.message : "Unknown communication submission outcome",
+        });
+        if (uncertainty.error) console.error("communication uncertainty state update failed", job.id);
         console.error("communication submission requires reconciliation", job.id, { channel: job.channel, providerKey: job.provider_key ?? "unconfigured" });
         continue;
       }
@@ -249,6 +260,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
         p_error: message,
         p_retry_after_seconds: 300,
         p_max_attempts: 5,
+        p_attempt_number: job.attempt_count,
       });
       if (failError) console.error("communication delivery failure state update failed", job.id);
     }
