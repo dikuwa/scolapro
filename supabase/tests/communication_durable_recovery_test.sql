@@ -1,6 +1,6 @@
 begin;
 
-select plan(18);
+select plan(26);
 
 select ok(to_regprocedure('public.mark_communication_delivery_uncertain(uuid,integer,text,text,text)') is not null,'uncertain submission evidence function exists');
 select ok(to_regprocedure('public.complete_communication_delivery_job(uuid,text,text,integer)') is not null,'attempt-fenced completion function exists');
@@ -63,6 +63,15 @@ select throws_ok(
   'Communication delivery attempt fence mismatch',
   'null attempt fence cannot bypass authorization'
 );
+
+select ok(public.record_communication_delivery_receipt('mock_sms','provider-known-1','delivered','durable-recovery-event') is not null,'known-id uncertainty is reconciled by authenticated receipt');
+select is((select status from public.communication_delivery_jobs where id='fe630000-0000-4000-8000-000000000002'),'completed','receipt resolves the outbox job');
+select is((select delivery_status from public.communication_recipients where id='fe620000-0000-4000-8000-000000000002'),'delivered','receipt confirms delivery');
+select is((select outcome from public.communication_delivery_attempts where delivery_job_id='fe630000-0000-4000-8000-000000000002'),'accepted','attempt retains acceptance semantics');
+select is(public.record_communication_delivery_receipt('mock_sms','provider-known-1','delivered','durable-recovery-event'),(select id from public.communication_delivery_receipts where provider_key='mock_sms' and provider_event_id='durable-recovery-event'),'replayed receipt remains idempotent');
+select is((select count(*)::integer from public.communication_delivery_receipts where delivery_job_id='fe630000-0000-4000-8000-000000000002'),1,'no duplicate receipt');
+select throws_ok($select public.record_communication_delivery_receipt('mock_sms','unknown-id','delivered','unmatched-event')$,null,'Matching submitted delivery job not found','unknown identifiers cannot guess a job');
+select is((select status from public.communication_delivery_jobs where id='fe630000-0000-4000-8000-000000000001'),'uncertain','unmatched uncertain job remains quarantined');
 
 select * from finish();
 rollback;
