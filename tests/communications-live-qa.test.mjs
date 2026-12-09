@@ -146,3 +146,14 @@ test("worker reports uncertainty separately from ordinary delivery failures", ()
   assert.ok(guard < worker.indexOf("uncertainThisRun += 1", guard));
   assert.ok(worker.indexOf("continue;", guard) < worker.indexOf("failed += 1", guard));
 });
+
+
+test("school delivery recovery uses current school scoped read-only diagnostics", () => {
+  const panel = source("src/features/communications/delivery-diagnostics-panel.tsx");
+  const settings = source("src/app/school/settings/page.tsx");
+  assert.match(settings, /<DeliveryDiagnosticsPanel schoolId=\{membership.schoolId\} \/>/);
+  assert.match(panel, /getCommunicationDeliveryDiagnostics\(schoolId\)/);
+  assert.match(panel, /Needs reconciliation/);
+  assert.match(panel, /Delivery diagnostics are currently unavailable/);
+  assert.doesNotMatch(panel, /createSupabaseAdminClient|<form|<button|row\.destination|row\.body|row\.latestErrorCode/);
+});
