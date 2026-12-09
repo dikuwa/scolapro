@@ -134,3 +134,15 @@ test("durable recovery fences attempts and keeps unknown submissions visible", (
   assert.match(durableRecovery, /never automatically retries an unknown provider submission/);
   assert.doesNotMatch(durableRecovery, /status=case when .*retry.*recover_stale_communication_delivery_jobs/);
 });
+
+
+test("worker reports uncertainty separately from ordinary delivery failures", () => {
+  assert.match(worker, /uncertainThisRun \+= 1/);
+  assert.match(worker, /staleRecovered: Number\(recovered \?\? 0\)/);
+  assert.match(worker, /\.in\("status", \["pending", "retry", "dead", "processing", "uncertain"\]\)/);
+  assert.match(worker, /uncertain: \(queueRows \?\? \[\]\)\.filter/);
+  assert.match(worker, /processing: \(queueRows \?\? \[\]\)\.filter/);
+  const guard = worker.indexOf("if (submissionStarted &&");
+  assert.ok(guard < worker.indexOf("uncertainThisRun += 1", guard));
+  assert.ok(worker.indexOf("continue;", guard) < worker.indexOf("failed += 1", guard));
+});

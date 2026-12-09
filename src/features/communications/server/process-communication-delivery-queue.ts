@@ -66,6 +66,10 @@ export type CommunicationDeliveryWorkerResult = {
   pending: number;
   retrying: number;
   dead: number;
+  processing: number;
+  uncertain: number;
+  uncertainThisRun: number;
+  staleRecovered: number;
   durationMs: number;
 };
 
@@ -172,6 +176,10 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
       pending: 0,
       retrying: 0,
       dead: 0,
+      processing: 0,
+      uncertain: 0,
+      uncertainThisRun: 0,
+      staleRecovered: 0,
       durationMs: Date.now() - startedAt,
     };
   }
@@ -179,7 +187,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
   const supabase = createSupabaseAdminClient();
   const boundedLimit = Math.max(1, Math.min(limit, 100));
 
-  const { error: recoveryError } = await supabase.rpc("recover_stale_communication_delivery_jobs", {
+  const { data: recovered, error: recoveryError } = await supabase.rpc("recover_stale_communication_delivery_jobs", {
     p_stale_after_minutes: 15,
     p_limit: boundedLimit,
   });
@@ -193,6 +201,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
   const jobs = (claimed ?? []) as DeliveryJob[];
   let completed = 0;
   let failed = 0;
+  let uncertainThisRun = 0;
 
   for (const job of jobs) {
     let submissionStarted = false;
@@ -242,11 +251,11 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
       if (completeError) throw new Error(`Unable to complete communication delivery job: ${completeError.message}`);
       completed += 1;
     } catch (error) {
-      failed += 1;
       // Once submission has started, a timeout or failed persistence can mean
       // the provider already accepted the message. Do not automatically resend.
       // The processing job remains visible for governed reconciliation.
       if (submissionStarted && !(error instanceof CommunicationPreSubmissionError)) {
+        uncertainThisRun += 1;
         const uncertainty = await supabase.rpc("mark_communication_delivery_uncertain", {
           p_job_id: job.id,
           p_attempt_number: job.attempt_count,
@@ -258,6 +267,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
         console.error("communication submission requires reconciliation", job.id, { channel: job.channel, providerKey: job.provider_key ?? "unconfigured" });
         continue;
       }
+      failed += 1;
       const message = error instanceof Error ? error.message : "Unknown communication transport error";
       console.error("communication delivery job failed", job.id, { channel: job.channel, providerKey: job.provider_key ?? "unconfigured" });
 
@@ -275,7 +285,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
   const { data: queueRows, error: queueError } = await supabase
     .from("communication_delivery_jobs")
     .select("status")
-    .in("status", ["pending", "retry", "dead"]);
+    .in("status", ["pending", "retry", "dead", "processing", "uncertain"]);
   if (queueError) throw new Error(`Unable to inspect communication delivery queue: ${queueError.message}`);
 
   return {
@@ -286,6 +296,10 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
     pending: (queueRows ?? []).filter((row) => row.status === "pending").length,
     retrying: (queueRows ?? []).filter((row) => row.status === "retry").length,
     dead: (queueRows ?? []).filter((row) => row.status === "dead").length,
+    processing: (queueRows ?? []).filter((row) => row.status === "processing").length,
+    uncertain: (queueRows ?? []).filter((row) => row.status === "uncertain").length,
+    uncertainThisRun,
+    staleRecovered: Number(recovered ?? 0),
     durationMs: Date.now() - startedAt,
   };
 }
