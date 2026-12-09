@@ -239,6 +239,12 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
         template,
         attachments,
       };
+      const { data: submissionFence, error: submissionFenceError } = await supabase.rpc(
+        "fence_communication_delivery_submission",
+        { p_job_id: job.id, p_attempt_number: job.attempt_count },
+      );
+      if (submissionFenceError) throw new Error("Unable to fence communication delivery submission.");
+      if (!submissionFence) continue;
       submissionStarted = true;
       accepted = await adapter.send(input);
 
@@ -256,13 +262,20 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
       // The processing job remains visible for governed reconciliation.
       if (submissionStarted && !(error instanceof CommunicationPreSubmissionError)) {
         uncertainThisRun += 1;
-        const uncertainty = await supabase.rpc("mark_communication_delivery_uncertain", {
-          p_job_id: job.id,
-          p_attempt_number: job.attempt_count,
-          p_provider_key: accepted?.providerKey ?? job.provider_key,
-          p_provider_message_id: accepted?.providerMessageId ?? null,
-          p_error: "Provider submission outcome requires reconciliation",
-        });
+        const uncertainty = accepted?.providerMessageId
+          ? await supabase.rpc("record_communication_delivery_acceptance", {
+              p_job_id: job.id,
+              p_attempt_number: job.attempt_count,
+              p_provider_key: accepted.providerKey,
+              p_provider_message_id: accepted.providerMessageId,
+            })
+          : await supabase.rpc("mark_communication_delivery_uncertain", {
+              p_job_id: job.id,
+              p_attempt_number: job.attempt_count,
+              p_provider_key: job.provider_key,
+              p_provider_message_id: null,
+              p_error: "Provider submission outcome requires reconciliation",
+            });
         if (uncertainty.error) console.error("communication uncertainty state update failed", job.id);
         console.error("communication submission requires reconciliation", job.id, { channel: job.channel, providerKey: job.provider_key ?? "unconfigured" });
         continue;
@@ -285,7 +298,8 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
   const { data: queueRows, error: queueError } = await supabase
     .from("communication_delivery_jobs")
     .select("status")
-    .in("status", ["pending", "retry", "dead", "processing", "uncertain"]);
+    .in("status", ["pending", "retry", "dead", "processing", "uncertain"])
+    .limit(500);
   if (queueError) throw new Error(`Unable to inspect communication delivery queue: ${queueError.message}`);
 
   return {

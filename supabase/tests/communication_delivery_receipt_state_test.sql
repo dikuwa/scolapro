@@ -55,7 +55,7 @@ insert into public.communication_delivery_attempts(
 );
 
 select is(
-  public.complete_communication_delivery_job('fe530000-0000-4000-8000-000000000001','mock_sms','provider-msg-1'),
+  public.complete_communication_delivery_job('fe530000-0000-4000-8000-000000000001','mock_sms','provider-msg-1',1),
   true,
   'provider API acceptance completes the worker transport task'
 );

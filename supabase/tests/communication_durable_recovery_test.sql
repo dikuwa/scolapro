@@ -1,12 +1,17 @@
 begin;
 
-select plan(26);
+select plan(38);
 
 select ok(to_regprocedure('public.mark_communication_delivery_uncertain(uuid,integer,text,text,text)') is not null,'uncertain submission evidence function exists');
 select ok(to_regprocedure('public.complete_communication_delivery_job(uuid,text,text,integer)') is not null,'attempt-fenced completion function exists');
 select ok(to_regprocedure('public.fail_communication_delivery_job(uuid,text,integer,integer,integer)') is not null,'attempt-fenced failure function exists');
+select ok(to_regprocedure('public.fence_communication_delivery_submission(uuid,integer)') is not null,'pre-send submission fence exists');
+select ok(to_regprocedure('public.record_communication_delivery_acceptance(uuid,integer,text,text)') is not null,'late acceptance function exists');
 select ok(not has_function_privilege('authenticated','public.mark_communication_delivery_uncertain(uuid,integer,text,text,text)','EXECUTE'),'clients cannot mark delivery uncertain');
 select ok(has_function_privilege('service_role','public.mark_communication_delivery_uncertain(uuid,integer,text,text,text)','EXECUTE'),'service role can mark delivery uncertain');
+select ok(has_function_privilege('service_role','public.fence_communication_delivery_submission(uuid,integer)','EXECUTE'),'service role can fence provider submission');
+select ok(not has_function_privilege('service_role','public.complete_communication_delivery_job(uuid,text,text)','EXECUTE'),'legacy completion overload is denied');
+select ok(not has_function_privilege('service_role','public.fail_communication_delivery_job(uuid,text,integer,integer)','EXECUTE'),'legacy failure overload is denied');
 
 insert into auth.users(id,email,aud,role,created_at,updated_at)
 values ('fe600000-0000-4000-8000-000000000001','durable-recovery-author@example.test','authenticated','authenticated',now(),now());
@@ -42,6 +47,10 @@ select is((select status from public.communication_delivery_jobs where id='fe630
 select is((select outcome from public.communication_delivery_attempts where delivery_job_id='fe630000-0000-4000-8000-000000000001'),'uncertain','stale attempt records unknown outcome');
 select is((select delivery_status from public.communication_recipients where id='fe620000-0000-4000-8000-000000000001'),'queued','unknown delivery is not presented as submitted');
 select is((select count(*)::integer from public.communication_delivery_jobs where status in ('pending','retry')) ,0,'uncertain recovery does not create an automatic retry');
+select is(public.recover_stale_communication_delivery_jobs(15,5,10),0,'recovery is idempotent after the stale job is quarantined');
+select is(public.fence_communication_delivery_submission('fe630000-0000-4000-8000-000000000001',null),false,'null pre-send attempt fence fails closed');
+select is(public.fence_communication_delivery_submission('fe630000-0000-4000-8000-000000000002',2),false,'wrong pre-send attempt fence fails closed');
+select is(public.fence_communication_delivery_submission('fe630000-0000-4000-8000-000000000002',1),true,'current pre-send attempt fence refreshes the lease');
 
 select ok(public.mark_communication_delivery_uncertain('fe630000-0000-4000-8000-000000000002',1,'mock_sms','provider-known-1','completion persistence timed out'),'known provider id is recorded as uncertainty evidence');
 select is((select status from public.communication_delivery_jobs where id='fe630000-0000-4000-8000-000000000002'),'uncertain','known-id job remains reconciliation-visible');
@@ -49,6 +58,17 @@ select is((select provider_message_id from public.communication_delivery_attempt
 select is((select provider_message_id from public.communication_recipients where id='fe620000-0000-4000-8000-000000000002'),'provider-known-1','recipient preserves known provider message id');
 select is((select delivery_status from public.communication_recipients where id='fe620000-0000-4000-8000-000000000002'),'submitted','known provider id marks submission without claiming delivery');
 select is((select delivered_at from public.communication_recipients where id='fe620000-0000-4000-8000-000000000002'),null::timestamptz,'known provider id does not fabricate delivery');
+
+select ok(public.record_communication_delivery_acceptance('fe630000-0000-4000-8000-000000000002',1,'mock_sms','provider-known-1'),'same-attempt late acceptance is preserved without resending');
+select is((select status from public.communication_delivery_jobs where id='fe630000-0000-4000-8000-000000000002'),'completed','late acceptance completes the recovered job');
+select is((select outcome from public.communication_delivery_attempts where delivery_job_id='fe630000-0000-4000-8000-000000000002'),'accepted','late acceptance records accepted attempt outcome');
+select ok(public.record_communication_delivery_acceptance('fe630000-0000-4000-8000-000000000002',1,'mock_sms','provider-known-1'),'late acceptance replay is idempotent');
+select throws_ok(
+  $$select public.record_communication_delivery_acceptance('fe630000-0000-4000-8000-000000000002',1,'mock_sms','different-provider-id')$$,
+  null,
+  'Mismatching provider acceptance identifier',
+  'late evidence cannot overwrite a known provider id'
+);
 
 select throws_ok(
   $$select public.mark_communication_delivery_uncertain('fe630000-0000-4000-8000-000000000002',2,'mock_sms',null,'stale worker')$$,

@@ -23,6 +23,7 @@ const resendWebhook = source("src/features/communications/server/resend-email-we
 const currentSchoolBoundary = source("supabase/migrations/20260912103100_communication_current_school_boundary.sql");
 const hardening = source("supabase/migrations/20260919083000_communications_current_scope_privacy_hardening.sql");
 const durableRecovery = source("supabase/migrations/20261209110000_durable_communication_recovery.sql");
+const submissionFence = source("supabase/migrations/20261209120000_communication_submission_fence_remediation.sql");
 
 test("delivery worker remains feature-gated and provider-neutral", () => {
   assert.match(worker, /COMMUNICATIONS_ENABLED/);
@@ -133,6 +134,22 @@ test("durable recovery fences attempts and keeps unknown submissions visible", (
   assert.match(durableRecovery, /provider_message_id=coalesce\(v_provider_message_id,provider_message_id\)/);
   assert.match(durableRecovery, /never automatically retries an unknown provider submission/);
   assert.doesNotMatch(durableRecovery, /status=case when .*retry.*recover_stale_communication_delivery_jobs/);
+});
+
+test("stale recovery cannot race a live send and late acceptance is idempotent", () => {
+  assert.match(submissionFence, /fence_communication_delivery_submission/);
+  assert.ok(submissionFence.includes("locked_at <= now() - interval '15 minutes'"));
+  assert.match(submissionFence, /record_communication_delivery_acceptance/);
+  assert.match(submissionFence, /Mismatching provider acceptance identifier/);
+  assert.ok(submissionFence.includes("status in ('pending','retry','processing','uncertain')"));
+  assert.match(worker, /fence_communication_delivery_submission/);
+  assert.match(worker, /accepted\?\.providerMessageId/);
+  assert.match(worker, /record_communication_delivery_acceptance/);
+  assert.match(worker, /\.limit\(500\)/);
+  assert.ok(submissionFence.includes("status in ('pending','retry','processing','uncertain')"));
+  assert.match(submissionFence, /unresolved sibling must keep its current message status visible/);
+  assert.match(submissionFence, /revoke all on function public\.complete_communication_delivery_job\(uuid,text,text\).*service_role/s);
+  assert.match(submissionFence, /revoke all on function public\.fail_communication_delivery_job\(uuid,text,integer,integer\).*service_role/s);
 });
 
 
