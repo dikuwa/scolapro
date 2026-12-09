@@ -35,7 +35,7 @@ begin
   where id=p_job_id
   for update;
   if not found then raise exception 'Delivery job not found'; end if;
-  if v_job.status<>'processing' or v_job.attempt_count<>p_attempt_number then
+  if v_job.status<>'processing' or v_job.attempt_count is distinct from p_attempt_number then
     raise exception 'Communication delivery attempt fence mismatch';
   end if;
 
@@ -87,7 +87,7 @@ declare
 begin
   select * into v_job from public.communication_delivery_jobs where id=p_job_id for update;
   if not found then raise exception 'Delivery job not found'; end if;
-  if v_job.status<>'processing' or v_job.attempt_count<>p_attempt_number then
+  if v_job.status<>'processing' or v_job.attempt_count is distinct from p_attempt_number then
     raise exception 'Communication delivery attempt fence mismatch';
   end if;
   v_provider:=coalesce(nullif(btrim(coalesce(p_provider_key,'')),''),v_job.provider_key);
@@ -127,7 +127,7 @@ declare
 begin
   select * into v_job from public.communication_delivery_jobs where id=p_job_id for update;
   if not found then raise exception 'Delivery job not found'; end if;
-  if v_job.status<>'processing' or v_job.attempt_count<>p_attempt_number then
+  if v_job.status<>'processing' or v_job.attempt_count is distinct from p_attempt_number then
     raise exception 'Communication delivery attempt fence mismatch';
   end if;
   v_dead:=v_job.attempt_count>=greatest(1,coalesce(p_max_attempts,5));
@@ -140,7 +140,7 @@ begin
   set outcome=case when v_dead then 'failed' else 'retry' end,finished_at=now(),error_detail=left(coalesce(p_error,'Delivery failed'),2000)
   where delivery_job_id=v_job.id and attempt_number=p_attempt_number and outcome='processing';
   update public.communication_recipients
-  set delivery_status=case when v_dead then 'failed' else 'queued' end,failure_reason=left(coalesce(p_error,'Delivery failed'),2000)
+  set delivery_status=case when v_dead then 'failed' else 'queued' end,failure_reason=case when v_dead then 'Provider delivery failed' else null end
   where id=v_job.recipient_id;
   if v_dead then
     update public.communication_messages

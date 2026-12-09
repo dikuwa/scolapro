@@ -179,6 +179,12 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
   const supabase = createSupabaseAdminClient();
   const boundedLimit = Math.max(1, Math.min(limit, 100));
 
+  const { error: recoveryError } = await supabase.rpc("recover_stale_communication_delivery_jobs", {
+    p_stale_after_minutes: 15,
+    p_limit: boundedLimit,
+  });
+  if (recoveryError) throw new Error("Unable to recover stale communication delivery jobs.");
+
   const { data: claimed, error: claimError } = await supabase.rpc("claim_communication_delivery_jobs", {
     p_limit: boundedLimit,
   });
@@ -246,7 +252,7 @@ export async function processCommunicationDeliveryQueue(limit = 25): Promise<Com
           p_attempt_number: job.attempt_count,
           p_provider_key: accepted?.providerKey ?? job.provider_key,
           p_provider_message_id: accepted?.providerMessageId ?? null,
-          p_error: error instanceof Error ? error.message : "Unknown communication submission outcome",
+          p_error: "Provider submission outcome requires reconciliation",
         });
         if (uncertainty.error) console.error("communication uncertainty state update failed", job.id);
         console.error("communication submission requires reconciliation", job.id, { channel: job.channel, providerKey: job.provider_key ?? "unconfigured" });

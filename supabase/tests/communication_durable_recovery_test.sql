@@ -1,6 +1,6 @@
 begin;
 
-select plan(17);
+select plan(18);
 
 select ok(to_regprocedure('public.mark_communication_delivery_uncertain(uuid,integer,text,text,text)') is not null,'uncertain submission evidence function exists');
 select ok(to_regprocedure('public.complete_communication_delivery_job(uuid,text,text,integer)') is not null,'attempt-fenced completion function exists');
@@ -52,6 +52,13 @@ select throws_ok(
   null,
   'Communication delivery attempt fence mismatch',
   'stale worker cannot overwrite a different attempt'
+);
+
+select throws_ok(
+  $$select public.mark_communication_delivery_uncertain('fe630000-0000-4000-8000-000000000002',null,'mock_sms',null,'missing fence')$$,
+  null,
+  'Communication delivery attempt fence mismatch',
+  'null attempt fence cannot bypass authorization'
 );
 
 select * from finish();
