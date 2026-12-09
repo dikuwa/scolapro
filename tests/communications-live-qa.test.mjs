@@ -22,6 +22,8 @@ const birdWhatsAppWebhook = source("src/features/communications/server/bird-what
 const resendWebhook = source("src/features/communications/server/resend-email-webhook.ts");
 const currentSchoolBoundary = source("supabase/migrations/20260912103100_communication_current_school_boundary.sql");
 const hardening = source("supabase/migrations/20260919083000_communications_current_scope_privacy_hardening.sql");
+const durableRecovery = source("supabase/migrations/20261209110000_durable_communication_recovery.sql");
+const submissionFence = source("supabase/migrations/20261209120000_communication_submission_fence_remediation.sql");
 
 test("delivery worker remains feature-gated and provider-neutral", () => {
   assert.match(worker, /COMMUNICATIONS_ENABLED/);
@@ -98,4 +100,77 @@ test("provider webhook diagnostics do not capture destinations, credentials or m
   assert.doesNotMatch(resendWebhook, /destination|subject_line|message_body|authorization|api[_-]?key/i);
   assert.match(receiptRoute, /secretKeyPattern/);
   assert.match(receiptRoute, /providerMetadata exceeds 16 KB/);
+});
+
+test("uncertain provider submission cannot enter the automatic retry path", () => {
+  const send = worker.indexOf("accepted = await adapter.send(input)");
+  const flag = worker.indexOf("submissionStarted = true");
+  const guard = worker.indexOf("if (submissionStarted && !(error instanceof CommunicationPreSubmissionError))");
+  const retry = worker.indexOf('supabase.rpc("fail_communication_delivery_job"');
+  assert.ok(flag >= 0 && flag < send);
+  assert.ok(send < guard && guard < retry);
+  assert.match(worker.slice(guard, retry), /continue;/);
+});
+
+test("local preflight validation is distinguished from unknown provider acceptance", () => {
+  assert.match(adapters, /class CommunicationPreSubmissionError extends Error/);
+  assert.match(adapters, /throw new CommunicationPreSubmissionError\(\x60\$\{name\} is not configured/);
+  assert.match(worker, /submissionStarted && !\(error instanceof CommunicationPreSubmissionError\)/);
+  for (const name of ["resendEmailAdapter", "birdSmsAdapter", "birdWhatsAppAdapter"]) {
+    const start = adapters.indexOf("const " + name + ":");
+    const send = adapters.indexOf("const response = await fetch(", start);
+    const next = adapters.indexOf("\nconst ", send);
+    assert.ok(start >= 0 && send > start);
+    assert.doesNotMatch(adapters.slice(send, next === -1 ? undefined : next), /throw new CommunicationPreSubmissionError/);
+  }
+});
+
+test("durable recovery fences attempts and keeps unknown submissions visible", () => {
+  assert.match(durableRecovery, /status in \('pending','processing','retry','completed','dead','uncertain','cancelled'\)/);
+  assert.match(durableRecovery, /outcome in \('processing','accepted','delivered','retry','uncertain','failed'\)/);
+  assert.match(durableRecovery, /p_attempt_number integer/);
+  assert.match(durableRecovery, /Communication delivery attempt fence mismatch/);
+  assert.match(durableRecovery, /status='uncertain'/);
+  assert.match(durableRecovery, /provider_message_id=coalesce\(v_provider_message_id,provider_message_id\)/);
+  assert.match(durableRecovery, /never automatically retries an unknown provider submission/);
+  assert.doesNotMatch(durableRecovery, /status=case when .*retry.*recover_stale_communication_delivery_jobs/);
+});
+
+test("stale recovery cannot race a live send and late acceptance is idempotent", () => {
+  assert.match(submissionFence, /fence_communication_delivery_submission/);
+  assert.ok(submissionFence.includes("locked_at <= now() - interval '15 minutes'"));
+  assert.match(submissionFence, /record_communication_delivery_acceptance/);
+  assert.match(submissionFence, /Mismatching provider acceptance identifier/);
+  assert.ok(submissionFence.includes("status in ('pending','retry','processing','uncertain')"));
+  assert.match(worker, /fence_communication_delivery_submission/);
+  assert.match(worker, /accepted\?\.providerMessageId/);
+  assert.match(worker, /record_communication_delivery_acceptance/);
+  assert.match(worker, /\.limit\(500\)/);
+  assert.ok(submissionFence.includes("status in ('pending','retry','processing','uncertain')"));
+  assert.match(submissionFence, /unresolved sibling must keep its current message status visible/);
+  assert.match(submissionFence, /revoke all on function public\.complete_communication_delivery_job\(uuid,text,text\).*service_role/s);
+  assert.match(submissionFence, /revoke all on function public\.fail_communication_delivery_job\(uuid,text,integer,integer\).*service_role/s);
+});
+
+
+test("worker reports uncertainty separately from ordinary delivery failures", () => {
+  assert.match(worker, /uncertainThisRun \+= 1/);
+  assert.match(worker, /staleRecovered: Number\(recovered \?\? 0\)/);
+  assert.match(worker, /\.in\("status", \["pending", "retry", "dead", "processing", "uncertain"\]\)/);
+  assert.match(worker, /uncertain: \(queueRows \?\? \[\]\)\.filter/);
+  assert.match(worker, /processing: \(queueRows \?\? \[\]\)\.filter/);
+  const guard = worker.indexOf("if (submissionStarted &&");
+  assert.ok(guard < worker.indexOf("uncertainThisRun += 1", guard));
+  assert.ok(worker.indexOf("continue;", guard) < worker.indexOf("failed += 1", guard));
+});
+
+
+test("school delivery recovery uses current school scoped read-only diagnostics", () => {
+  const panel = source("src/features/communications/delivery-diagnostics-panel.tsx");
+  const settings = source("src/app/school/settings/page.tsx");
+  assert.match(settings, /<DeliveryDiagnosticsPanel schoolId=\{membership.schoolId\} \/>/);
+  assert.match(panel, /getCommunicationDeliveryDiagnostics\(schoolId\)/);
+  assert.match(panel, /Needs reconciliation/);
+  assert.match(panel, /Delivery diagnostics are currently unavailable/);
+  assert.doesNotMatch(panel, /createSupabaseAdminClient|<form|<button|row\.destination|row\.body|row\.latestErrorCode/);
 });

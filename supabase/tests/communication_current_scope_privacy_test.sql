@@ -109,7 +109,7 @@ select ok(
   public.fail_communication_delivery_job(
     '51250000-0000-4000-8000-000000000001',
     'Provider echoed guardian +264833333333 and private message body',
-    300,5
+    300,5,5
   ),
   'dead-letter transition accepts worker-only raw diagnostic detail'
 );
